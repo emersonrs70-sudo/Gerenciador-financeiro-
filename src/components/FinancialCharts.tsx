@@ -85,49 +85,49 @@ export const FinancialCharts: React.FC<FinancialChartsProps> = ({
   const isCurrentMonthYear = hoje.getMonth() === currentMonth && hoje.getFullYear() === currentYear;
   const refDate = isCurrentMonthYear ? hoje : new Date(currentYear, currentMonth + 1, 0);
 
-  // Filter transactions for active period
-  const getFilteredTransactions = () => {
-    return filteredByAccount.filter((t) => {
-      if (!t.data) return false;
-      if (isTransferTransaction(t)) return false; // Exclude internal transfers between accounts
-      const parts = t.data.split('-');
-      if (parts.length < 3) return false;
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10) - 1;
-      const d = parseInt(parts[2], 10);
-      const tDate = new Date(y, m, d);
+  const isWithinActivePeriod = (t: Transaction) => {
+    if (!t.data) return false;
+    const parts = t.data.split('-');
+    if (parts.length < 3) return false;
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10) - 1;
+    const d = parseInt(parts[2], 10);
+    const tDate = new Date(y, m, d);
 
-      if (periodoFiltro === '7dias') {
-        const minDate = new Date(refDate);
-        minDate.setDate(refDate.getDate() - 6);
-        minDate.setHours(0, 0, 0, 0);
-        const maxDate = new Date(refDate);
-        maxDate.setHours(23, 59, 59, 999);
-        return tDate >= minDate && tDate <= maxDate;
-      }
-      if (periodoFiltro === '15dias') {
-        const minDate = new Date(refDate);
-        minDate.setDate(refDate.getDate() - 14);
-        minDate.setHours(0, 0, 0, 0);
-        const maxDate = new Date(refDate);
-        maxDate.setHours(23, 59, 59, 999);
-        return tDate >= minDate && tDate <= maxDate;
-      }
-      if (periodoFiltro === '3meses') {
-        const minDate = new Date(currentYear, currentMonth - 2, 1);
-        minDate.setHours(0, 0, 0, 0);
-        const maxDate = new Date(currentYear, currentMonth + 1, 0);
-        maxDate.setHours(23, 59, 59, 999);
-        return tDate >= minDate && tDate <= maxDate;
-      }
-      if (periodoFiltro === 'ano') {
-        return y === currentYear;
-      }
-      return m === currentMonth && y === currentYear;
-    });
+    if (periodoFiltro === '7dias') {
+      const minDate = new Date(refDate);
+      minDate.setDate(refDate.getDate() - 6);
+      minDate.setHours(0, 0, 0, 0);
+      const maxDate = new Date(refDate);
+      maxDate.setHours(23, 59, 59, 999);
+      return tDate >= minDate && tDate <= maxDate;
+    }
+    if (periodoFiltro === '15dias') {
+      const minDate = new Date(refDate);
+      minDate.setDate(refDate.getDate() - 14);
+      minDate.setHours(0, 0, 0, 0);
+      const maxDate = new Date(refDate);
+      maxDate.setHours(23, 59, 59, 999);
+      return tDate >= minDate && tDate <= maxDate;
+    }
+    if (periodoFiltro === '3meses') {
+      const minDate = new Date(currentYear, currentMonth - 2, 1);
+      minDate.setHours(0, 0, 0, 0);
+      const maxDate = new Date(currentYear, currentMonth + 1, 0);
+      maxDate.setHours(23, 59, 59, 999);
+      return tDate >= minDate && tDate <= maxDate;
+    }
+    if (periodoFiltro === 'ano') {
+      return y === currentYear;
+    }
+    return m === currentMonth && y === currentYear;
   };
 
-  const filteredTrans = getFilteredTransactions();
+  // Filter transactions for active period
+  const filteredTrans = filteredByAccount.filter((t) => {
+    if (isTransferTransaction(t)) return false; // Exclude internal transfers between accounts
+    return isWithinActivePeriod(t);
+  });
 
   // Metrics for active period (external income only: exclude internal transfers and credit card bill payments)
   const totalReceitasPeriodo = filteredTrans
@@ -507,6 +507,7 @@ export const FinancialCharts: React.FC<FinancialChartsProps> = ({
   const necessidadesKeywords = ['moradia', 'aluguel', 'luz', 'agua', 'energia', 'alimentação', 'mercado', 'saúde', 'transporte', 'condomínio', 'educação', 'educacao', 'contas'];
   const desejosKeywords = ['lazer', 'cinema', 'restaurante', 'viagem', 'bar', 'shopping', 'roupa', 'assinaturas', 'netflix', 'spotify'];
   const poupancaKeywords = ['investimento', 'investimentos', 'poupança', 'poupanca', 'reserva', 'fundo', 'emergência', 'emergencia', 'aporte', 'tesouro', 'cdb', 'ações', 'acoes', 'caixinha'];
+  const devolucaoKeywords = ['devolu', 'devolv', 'reembols', 'estorn', 'reposi'];
 
   let necessidadesTotal = 0;
   let desejosTotal = 0;
@@ -521,6 +522,21 @@ export const FinancialCharts: React.FC<FinancialChartsProps> = ({
       aportesPoupancaTotal += t.valor;
     } else {
       desejosTotal += t.valor;
+    }
+  });
+
+  // Also include transfers sent to savings/investment accounts when explicitly related to reserve/investment (and not returns)
+  filteredByAccount.forEach(t => {
+    if (t.tipoItem !== 'despesa' || t.isTransferCounterpart || !t.transferTargetAccountId) return;
+    if (!isWithinActivePeriod(t)) return;
+    const destAcc = accounts.find(a => a.id === t.transferTargetAccountId);
+    if (!destAcc || (destAcc.tipo !== 'poupanca' && destAcc.tipo !== 'investimento')) return;
+    const c = t.categoria.toLowerCase();
+    const d = (t.descricao || '').toLowerCase();
+    const hasReserveRelation = poupancaKeywords.some(k => c.includes(k) || d.includes(k));
+    const isReturn = devolucaoKeywords.some(k => c.includes(k) || d.includes(k));
+    if (hasReserveRelation && !isReturn) {
+      aportesPoupancaTotal += t.valor;
     }
   });
 

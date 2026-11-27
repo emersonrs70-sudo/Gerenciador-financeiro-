@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  ShieldCheck, PieChart, GraduationCap, Scissors, Rocket, Trash2, HelpCircle, ChevronUp
+  ShieldCheck, PieChart, GraduationCap, Scissors, Rocket, Trash2, HelpCircle, ChevronUp, ChevronDown
 } from 'lucide-react';
 import { Transaction, Project, SubPainelType, BudgetRuleConfig, BankAccount, isTransferTransaction } from '../types';
 import { BudgetGoalSelector } from './BudgetGoalSelector';
@@ -23,39 +23,67 @@ interface SubPanelsProps {
 
 interface BudgetRule503020Props {
   despesasMes: Transaction[];
+  transferenciasReservaMes?: Transaction[];
   totalReceitasMes: number;
   formatValue: (v: number) => string;
   budgetConfig?: BudgetRuleConfig;
+  accounts?: BankAccount[];
 }
 
 const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
   despesasMes,
+  transferenciasReservaMes = [],
   totalReceitasMes,
   formatValue,
-  budgetConfig
+  budgetConfig,
+  accounts = []
 }) => {
+  const [expandedCards, setExpandedCards] = useState<{ needs: boolean; wants: boolean; savings: boolean }>({
+    needs: false,
+    wants: false,
+    savings: false
+  });
+
+  const toggleCardExpand = (key: 'needs' | 'wants' | 'savings') => {
+    setExpandedCards(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const needsCategories = ['moradia', 'alimentação', 'alimentacao', 'transporte', 'saúde', 'saude', 'educação', 'educacao', 'contas'];
   const savingsKeywords = ['investimento', 'investimentos', 'poupança', 'poupanca', 'reserva', 'fundo', 'emergência', 'emergencia', 'aporte', 'tesouro', 'cdb', 'ações', 'acoes', 'caixinha'];
+  const returnKeywords = ['devolu', 'devolv', 'reembols', 'estorn', 'reposi'];
+
+  const isSavingsTx = (d: Transaction) =>
+    savingsKeywords.some(k => d.categoria.toLowerCase().includes(k) || (d.descricao || '').toLowerCase().includes(k));
+  const isReturnTx = (d: Transaction) =>
+    returnKeywords.some(k => d.categoria.toLowerCase().includes(k) || (d.descricao || '').toLowerCase().includes(k));
+  const isNeedsTx = (d: Transaction) =>
+    needsCategories.includes(d.categoria.toLowerCase()) && !isSavingsTx(d);
+
+  const sortByDateDesc = (a: Transaction, b: Transaction) =>
+    new Date(b.data).getTime() - new Date(a.data).getTime();
+
+  const needsTransactions = despesasMes.filter(isNeedsTx).sort(sortByDateDesc);
+
+  // Aportes válidos: despesas não-transferência de poupança/investimento + transferências para contas de investimento/poupança que tenham relação com reserva (e não sejam devoluções)
+  const validReserveTransfers = transferenciasReservaMes.filter(
+    (t) => isSavingsTx(t) && !isReturnTx(t)
+  );
+  const savingsMap = new Map<string, Transaction>();
+  [...despesasMes.filter(isSavingsTx), ...validReserveTransfers].forEach((t) => {
+    savingsMap.set(t.id, t);
+  });
+  const savingsTransactions = Array.from(savingsMap.values()).sort(sortByDateDesc);
+
+  const wantsTransactions = despesasMes.filter((d) => !isNeedsTx(d) && !isSavingsTx(d)).sort(sortByDateDesc);
 
   // Mapear gastos reais do mês
-  const actualNeeds = despesasMes
-    .filter((d) => needsCategories.includes(d.categoria.toLowerCase()))
-    .reduce((s, d) => s + d.valor, 0);
+  const actualNeeds = needsTransactions.reduce((s, d) => s + d.valor, 0);
 
   // Aportes intencionais em reserva de emergência e investimentos
-  const actualInvested = despesasMes
-    .filter((d) =>
-      savingsKeywords.some(k => d.categoria.toLowerCase().includes(k) || d.descricao.toLowerCase().includes(k))
-    )
-    .reduce((s, d) => s + d.valor, 0);
+  const actualInvested = savingsTransactions.reduce((s, d) => s + d.valor, 0);
 
   // Despesas de estilo de vida (exclui necessidades e aportes para reserva/investimentos)
-  const actualWants = despesasMes
-    .filter((d) =>
-      !needsCategories.includes(d.categoria.toLowerCase()) &&
-      !savingsKeywords.some(k => d.categoria.toLowerCase().includes(k) || d.descricao.toLowerCase().includes(k))
-    )
-    .reduce((s, d) => s + d.valor, 0);
+  const actualWants = wantsTransactions.reduce((s, d) => s + d.valor, 0);
 
   // Definir se é simulação ou real
   const isSimulation = totalReceitasMes === 0;
@@ -76,6 +104,44 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
   const needsPct = idealNeeds > 0 ? (actualNeeds / idealNeeds) * 100 : 0;
   const wantsPct = idealWants > 0 ? (actualWants / idealWants) * 100 : 0;
   const savingsPct = idealSavings > 0 ? (actualSaved / idealSavings) * 100 : 0;
+
+  const renderTxList = (list: Transaction[], emptyMessage: string, accentClass: string) => (
+    <div className="mt-2.5 pt-2.5 border-t border-zinc-200/70 dark:border-[#4C4E5D]/50 space-y-1.5 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+      {list.length === 0 ? (
+        <p className="text-[10px] text-zinc-400 dark:text-zinc-500 italic py-2 text-center">
+          {emptyMessage}
+        </p>
+      ) : (
+        list.map((tx) => {
+          const dateParts = tx.data ? tx.data.split('-') : [];
+          const shortDate = dateParts.length === 3 ? `${dateParts[2]}/${dateParts[1]}` : tx.data;
+          const acc = accounts.find(a => a.id === tx.accountId);
+          const destAcc = tx.transferTargetAccountId ? accounts.find(a => a.id === tx.transferTargetAccountId) : undefined;
+          return (
+            <div
+              key={tx.id}
+              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white/80 dark:bg-[#1E1E28]/80 border border-zinc-200/50 dark:border-[#4C4E5D]/40 text-[10px]"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  {tx.descricao}
+                </p>
+                <p className="text-[9px] text-zinc-400 dark:text-zinc-500 truncate">
+                  <span className="font-mono">{shortDate}</span>
+                  {' · '}
+                  <span>{tx.categoria}</span>
+                  {acc ? (destAcc ? ` · ${acc.nome} → ${destAcc.nome}` : ` · ${acc.nome}`) : ''}
+                </p>
+              </div>
+              <span className={`font-mono font-bold shrink-0 tabular-nums ${accentClass}`}>
+                {formatValue(tx.valor)}
+              </span>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
 
   return (
     <div className="p-5 bg-white dark:bg-[#32323F] rounded-2xl border border-zinc-200/80 dark:border-[#4C4E5D]/60 space-y-4 shadow-xs">
@@ -107,7 +173,7 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
         {/* ESSENCIAIS */}
         <div className="bg-zinc-50/70 dark:bg-[#252530] p-4 rounded-xl border border-zinc-200/70 dark:border-[#4C4E5D]/60 shadow-2xs space-y-2">
           <div className="flex justify-between items-start">
@@ -115,13 +181,13 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               <span className="text-[9px] font-bold text-zinc-400 dark:text-zinc-500 uppercase block">Necessidades ({targetNeedsPct}%)</span>
               <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">Essenciais</span>
             </div>
-            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-mono">
               {formatValue(idealNeeds)}
             </span>
           </div>
           <div className="border-t border-zinc-200/60 dark:border-[#4C4E5D]/60 pt-2 flex justify-between text-[10px]">
             <span className="text-zinc-500 dark:text-zinc-400">Gasto Real:</span>
-            <span className={`font-bold ${actualNeeds > idealNeeds ? 'text-rose-500' : 'text-zinc-700 dark:text-zinc-300'}`}>
+            <span className={`font-bold font-mono ${actualNeeds > idealNeeds ? 'text-rose-500' : 'text-zinc-700 dark:text-zinc-300'}`}>
               {formatValue(actualNeeds)}
             </span>
           </div>
@@ -129,7 +195,7 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
             <div className="w-full bg-zinc-200 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-500 ${actualNeeds > idealNeeds ? 'bg-rose-500' : 'bg-zinc-800 dark:bg-zinc-300'}`}
-                style={{ width: `${needsPct}%` }}
+                style={{ width: `${Math.min(100, needsPct)}%` }}
               ></div>
             </div>
             <div className="flex justify-between text-[8px] font-bold uppercase tracking-wide">
@@ -141,6 +207,23 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               </span>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => toggleCardExpand('needs')}
+            className="w-full mt-1 pt-2 border-t border-zinc-200/50 dark:border-[#4C4E5D]/40 flex items-center justify-between text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span>
+              {expandedCards.needs ? 'Ocultar lançamentos' : `Ver lançamentos (${needsTransactions.length})`}
+            </span>
+            {expandedCards.needs ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {expandedCards.needs && renderTxList(
+            needsTransactions,
+            'Nenhum gasto essencial registrado neste mês.',
+            'text-zinc-800 dark:text-zinc-200'
+          )}
         </div>
 
         {/* DESEJOS */}
@@ -150,13 +233,13 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               <span className="text-[9px] font-bold text-zinc-400 dark:text-zinc-500 uppercase block">Estilo de Vida ({targetWantsPct}%)</span>
               <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">Lazer & Desejos</span>
             </div>
-            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-mono">
               {formatValue(idealWants)}
             </span>
           </div>
           <div className="border-t border-zinc-200/60 dark:border-[#4C4E5D]/60 pt-2 flex justify-between text-[10px]">
             <span className="text-zinc-500 dark:text-zinc-400">Gasto Real:</span>
-            <span className={`font-bold ${actualWants > idealWants ? 'text-rose-500' : 'text-zinc-700 dark:text-zinc-300'}`}>
+            <span className={`font-bold font-mono ${actualWants > idealWants ? 'text-rose-500' : 'text-zinc-700 dark:text-zinc-300'}`}>
               {formatValue(actualWants)}
             </span>
           </div>
@@ -164,7 +247,7 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
             <div className="w-full bg-zinc-200 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-500 ${actualWants > idealWants ? 'bg-rose-500' : 'bg-zinc-600 dark:bg-zinc-400'}`}
-                style={{ width: `${wantsPct}%` }}
+                style={{ width: `${Math.min(100, wantsPct)}%` }}
               ></div>
             </div>
             <div className="flex justify-between text-[8px] font-bold uppercase tracking-wide">
@@ -176,6 +259,23 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               </span>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => toggleCardExpand('wants')}
+            className="w-full mt-1 pt-2 border-t border-zinc-200/50 dark:border-[#4C4E5D]/40 flex items-center justify-between text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span>
+              {expandedCards.wants ? 'Ocultar lançamentos' : `Ver lançamentos (${wantsTransactions.length})`}
+            </span>
+            {expandedCards.wants ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {expandedCards.wants && renderTxList(
+            wantsTransactions,
+            'Nenhum gasto de lazer ou desejos neste mês.',
+            'text-zinc-800 dark:text-zinc-200'
+          )}
         </div>
 
         {/* POUPANÇA / RESERVA */}
@@ -185,13 +285,13 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               <span className="text-[9px] font-bold text-zinc-400 dark:text-zinc-500 uppercase block">Futuro / Reserva ({targetSavingsPct}%)</span>
               <span className="text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">Reserva & Investimentos</span>
             </div>
-            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+            <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 font-mono">
               {formatValue(idealSavings)}
             </span>
           </div>
           <div className="border-t border-zinc-200/60 dark:border-[#4C4E5D]/60 pt-2 flex justify-between text-[10px]">
             <span className="text-zinc-500 dark:text-zinc-400">Total Aportado:</span>
-            <span className="font-bold text-emerald-500">
+            <span className="font-bold font-mono text-emerald-500">
               {formatValue(actualSaved)}
             </span>
           </div>
@@ -211,13 +311,30 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
               </span>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => toggleCardExpand('savings')}
+            className="w-full mt-1 pt-2 border-t border-zinc-200/50 dark:border-[#4C4E5D]/40 flex items-center justify-between text-[10px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span>
+              {expandedCards.savings ? 'Ocultar aportes' : `Ver aportes (${savingsTransactions.length})`}
+            </span>
+            {expandedCards.savings ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {expandedCards.savings && renderTxList(
+            savingsTransactions,
+            'Nenhum aporte em reserva ou investimento neste mês.',
+            'text-emerald-600 dark:text-emerald-400'
+          )}
         </div>
       </div>
 
       <div className="flex items-center gap-1.5 p-3 bg-zinc-50 dark:bg-[#252530] rounded-xl border border-zinc-200/80 dark:border-[#4C4E5D]/60 text-[10px] text-zinc-500 dark:text-zinc-400 leading-normal">
         <span>💡</span>
         <span>
-          <strong>Como funciona a meta de {targetSavingsPct}% (Futuro / Reserva):</strong> O teto é calculado apenas sobre suas <strong>receitas externas</strong> do mês (salário e ganhos avulsos, ignorando transferências entre contas e pagamentos de fatura). Para bater a meta, registre lançamentos com categoria ou descrição relacionada a <em>"Investimentos"</em>, <em>"Poupança"</em> ou <em>"Reserva"</em>.
+          <strong>Como funciona a meta de {targetSavingsPct}% (Futuro / Reserva):</strong> O teto é calculado apenas sobre suas <strong>receitas externas</strong> do mês (salário e ganhos avulsos, ignorando transferências entre contas e pagamentos de fatura). Contam para a meta os lançamentos e transferências para contas de <em>Poupança / Investimento</em> identificados com categoria ou descrição de reserva/investimento (excluindo devoluções ou transferências sem relação com reserva).
         </span>
       </div>
     </div>
@@ -254,15 +371,23 @@ export const SubPanels: React.FC<SubPanelsProps> = ({
   const formatValue = (v: number) =>
     `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  // Filter current month transactions for localized calculations (excluding internal transfers!)
-  const currentMonthTrans = transactions.filter(t => {
+  // Filter current month transactions (all, and non-transfers)
+  const currentMonthAll = transactions.filter(t => {
     if (!t.data) return false;
-    if (isTransferTransaction(t)) return false;
     const parts = t.data.split('-');
     if (parts.length < 3) return false;
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1; // Convert 1-12 to 0-11
     return month === currentMonth && year === currentYear;
+  });
+
+  const currentMonthTrans = currentMonthAll.filter(t => !isTransferTransaction(t));
+
+  // Transfers specifically targeting investment or savings accounts (filtered later by reserve relation)
+  const transferenciasReservaMes = currentMonthAll.filter(t => {
+    if (t.tipoItem !== 'despesa' || t.isTransferCounterpart || !t.transferTargetAccountId) return false;
+    const destAcc = accounts.find(a => a.id === t.transferTargetAccountId);
+    return destAcc && (destAcc.tipo === 'poupanca' || destAcc.tipo === 'investimento');
   });
 
   const despesasMes = currentMonthTrans.filter(t => t.tipoItem === 'despesa');
@@ -443,9 +568,11 @@ export const SubPanels: React.FC<SubPanelsProps> = ({
           {/* 2. Termômetro Real de Consumo do Mês vs Metas */}
           <BudgetRule503020
             despesasMes={despesasMes}
+            transferenciasReservaMes={transferenciasReservaMes}
             totalReceitasMes={totalReceitasMes}
             formatValue={formatValue}
             budgetConfig={budgetConfig}
+            accounts={accounts}
           />
         </div>
       )}
