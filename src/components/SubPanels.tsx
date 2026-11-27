@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import {
   ShieldCheck, PieChart, GraduationCap, Scissors, Rocket, Trash2, HelpCircle, ChevronUp
 } from 'lucide-react';
-import { Transaction, Project, SubPainelType, BudgetRuleConfig, isTransferTransaction } from '../types';
+import { Transaction, Project, SubPainelType, BudgetRuleConfig, BankAccount, isTransferTransaction } from '../types';
 import { BudgetGoalSelector } from './BudgetGoalSelector';
 
 interface SubPanelsProps {
   activeType: SubPainelType;
   transactions: Transaction[];
+  accounts?: BankAccount[];
   projects: Project[];
   onAddProject: (nome: string, valor: number, dataAlvo: string) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
@@ -68,12 +69,8 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
   const idealWants = incomeBase * (targetWantsPct / 100);
   const idealSavings = incomeBase * (targetSavingsPct / 100);
 
-  // Total poupado: somatório dos aportes guardados na reserva + sobra não gasta em conta
-  const totalGastosConsumo = actualNeeds + actualWants;
-  const sobraEmConta = isSimulation
-    ? Math.max(0, 5000 - (totalGastosConsumo + actualInvested))
-    : Math.max(0, totalReceitasMes - (totalGastosConsumo + actualInvested));
-  const actualSaved = actualInvested + sobraEmConta;
+  // Total destinado à reserva: apenas aportes intencionais (sem somar sobra livre ou transferências entre contas)
+  const actualSaved = actualInvested;
 
   // Percentuais de uso do orçamento
   const needsPct = idealNeeds > 0 ? (actualNeeds / idealNeeds) * 100 : 0;
@@ -193,17 +190,11 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
             </span>
           </div>
           <div className="border-t border-zinc-200/60 dark:border-[#4C4E5D]/60 pt-2 flex justify-between text-[10px]">
-            <span className="text-zinc-500 dark:text-zinc-400">Total Destinado:</span>
+            <span className="text-zinc-500 dark:text-zinc-400">Total Aportado:</span>
             <span className="font-bold text-emerald-500">
               {formatValue(actualSaved)}
             </span>
           </div>
-          {actualInvested > 0 && (
-            <div className="flex justify-between text-[9px] text-zinc-500 dark:text-zinc-400 bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20 font-mono">
-              <span>Fundo/Aportes: {formatValue(actualInvested)}</span>
-              <span>Sobra Caixa: {formatValue(sobraEmConta)}</span>
-            </div>
-          )}
           <div className="space-y-1">
             <div className="w-full bg-zinc-200 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
               <div
@@ -226,7 +217,7 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
       <div className="flex items-center gap-1.5 p-3 bg-zinc-50 dark:bg-[#252530] rounded-xl border border-zinc-200/80 dark:border-[#4C4E5D]/60 text-[10px] text-zinc-500 dark:text-zinc-400 leading-normal">
         <span>💡</span>
         <span>
-          <strong>Como alimentar os 20% (Fundo de Emergência):</strong> Você pode tanto deixar o dinheiro sobrar no saldo da conta quanto registrar os depósitos criando lançamentos com a categoria <em>"Investimentos"</em>, <em>"Poupança"</em> ou <em>"Reserva"</em> (ou incluindo "fundo de emergência" na descrição). O sistema reconhece esses depósitos diretamente no pilar dos <strong>20%</strong> sem misturá-los com despesas de consumo!
+          <strong>Como funciona a meta de {targetSavingsPct}% (Futuro / Reserva):</strong> O teto é calculado apenas sobre suas <strong>receitas externas</strong> do mês (salário e ganhos avulsos, ignorando transferências entre contas e pagamentos de fatura). Para bater a meta, registre lançamentos com categoria ou descrição relacionada a <em>"Investimentos"</em>, <em>"Poupança"</em> ou <em>"Reserva"</em>.
         </span>
       </div>
     </div>
@@ -236,6 +227,7 @@ const BudgetRule503020: React.FC<BudgetRule503020Props> = ({
 export const SubPanels: React.FC<SubPanelsProps> = ({
   activeType,
   transactions,
+  accounts = [],
   projects,
   onAddProject,
   onDeleteProject,
@@ -276,7 +268,15 @@ export const SubPanels: React.FC<SubPanelsProps> = ({
   const despesasMes = currentMonthTrans.filter(t => t.tipoItem === 'despesa');
   const totalDespesasMes = despesasMes.reduce((acc, t) => acc + t.valor, 0);
 
-  const receitasMes = currentMonthTrans.filter(t => t.tipoItem === 'receita');
+  // Only external revenues count towards budget base (exclude credit card bill payments and internal movements)
+  const receitasMes = currentMonthTrans.filter(t => {
+    if (t.tipoItem !== 'receita') return false;
+    const cat = (t.categoria || '').toLowerCase().trim();
+    if (cat === 'pagamento de fatura') return false;
+    const acc = accounts.find(a => a.id === t.accountId);
+    if (acc && acc.tipo === 'credito') return false;
+    return true;
+  });
   const totalReceitasMes = receitasMes.reduce((acc, t) => acc + t.valor, 0);
 
   const sobraMes = Math.max(0, totalReceitasMes - totalDespesasMes);

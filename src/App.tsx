@@ -2284,6 +2284,7 @@ export default function App() {
                   <SubPanels
                     activeType={subpainelAberto}
                     transactions={transactions}
+                    accounts={accounts}
                     projects={projects}
                     onAddProject={handleAddProject}
                     onDeleteProject={handleDeleteProject}

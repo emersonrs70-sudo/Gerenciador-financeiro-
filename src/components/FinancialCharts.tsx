@@ -129,9 +129,18 @@ export const FinancialCharts: React.FC<FinancialChartsProps> = ({
 
   const filteredTrans = getFilteredTransactions();
 
-  // Metrics for active period
+  // Metrics for active period (external income only: exclude internal transfers and credit card bill payments)
   const totalReceitasPeriodo = filteredTrans
-    .filter(t => t.tipoItem === 'receita')
+    .filter(t => {
+      if (t.tipoItem !== 'receita') return false;
+      const cat = (t.categoria || '').toLowerCase().trim();
+      if (cat === 'pagamento de fatura') return false;
+      if (isConsolidado) {
+        const acc = accounts.find(a => a.id === t.accountId);
+        if (acc && acc.tipo === 'credito') return false;
+      }
+      return true;
+    })
     .reduce((s, t) => s + t.valor, 0);
 
   const totalDespesasPeriodo = filteredTrans
@@ -519,9 +528,8 @@ export const FinancialCharts: React.FC<FinancialChartsProps> = ({
   const pctNecessidades = Math.min(100, Math.round((necessidadesTotal / baseOrcamento) * 100));
   const pctDesejos = Math.min(100, Math.round((desejosTotal / baseOrcamento) * 100));
 
-  // Total destinado à poupança e reserva: aportes intencionais + sobra líquida livre em conta
-  const sobraLivre = Math.max(0, totalReceitasPeriodo - (necessidadesTotal + desejosTotal + aportesPoupancaTotal));
-  const totalDestinadoPoupanca = aportesPoupancaTotal + sobraLivre;
+  // Total destinado à poupança e reserva: exclusivamente aportes intencionais (sem somar sobra livre ou transferências)
+  const totalDestinadoPoupanca = aportesPoupancaTotal;
   const pctPoupanca = Math.min(100, Math.round((totalDestinadoPoupanca / baseOrcamento) * 100));
 
   const formatCurrency = (val: number) => {
